@@ -267,13 +267,33 @@ class ToolRegistry(
 
         "get_exams" -> {
             val terms = repo.examTerms()
-            if (terms.isEmpty()) "没有考试安排(2026 级新生当前属正常)。"
-            else terms.joinToString("\n") { t ->
-                val rounds = (t["kslc"] as? List<*>)
-                    ?.mapNotNull { (it as? Map<*, *>)?.get("lcmc")?.toString() }
-                    ?.joinToString("、").orEmpty()
-                "· ${t["mc"]}(${t["dm"]})  轮次:${rounds.ifEmpty { "无" }}"
-            }
+            if (terms.isEmpty()) "没有考试安排。"
+            else buildString {
+                for (t in terms) {
+                    val xnxq = t["dm"]?.toString().orEmpty()
+                    val rounds = (t["kslc"] as? List<*>)
+                        ?.mapNotNull { (it as? Map<*, *>)?.let { r -> r["lcdm"]?.toString() to r["lcmc"]?.toString() } }
+                        .orEmpty()
+                    append("· ${t["mc"]}($xnxq)")
+                    if (rounds.isEmpty()) {
+                        append("  轮次:无\n")
+                        continue
+                    }
+                    append("\n")
+                    for ((lcdm, lcmc) in rounds) {
+                        append("  轮次:${lcmc ?: lcdm}($lcdm)")
+                        val items = runCatching { repo.examItems(xnxq, lcdm.orEmpty()) }.getOrNull().orEmpty()
+                        if (items.isEmpty()) {
+                            append("  (暂无排考)\n")
+                            continue
+                        }
+                        append("\n")
+                        for (e in items) {
+                            append("    · ${e["kcmc"]}  ${e["kssj"]}  ${e["ksdd"]}  座位 ${e["zwh"]}\n")
+                        }
+                    }
+                }
+            }.trimEnd()
         }
 
         "list_notices" -> {

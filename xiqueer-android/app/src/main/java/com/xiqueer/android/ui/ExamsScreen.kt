@@ -36,8 +36,10 @@ private fun Map<*, *>.lst(k: String) = (this[k] as? List<*>)?.mapNotNull { it as
  * 考试安排。
  *
  * `oriKsap/list` 给学期 + 轮次;`oriKsap/detail` 给排考明细。
- * 本校该生当前**没有排考**(`ksap` 为空数组),所以空状态是正常的 —— 页面上直接说明,
- * 避免误以为是 bug。
+ *
+ * ⚠️ 曾经这里长期显示「暂无考试安排」,原因不是没排考,而是 detail 请求把轮次
+ * 参数写成了 `lcdm` —— 服务端认的是 `kslc`,传错不报错、只回空数组。
+ * 见 [com.xiqueer.protocol.XqFeatures.examItems] 上的注释。
  */
 @Composable
 fun ExamsScreen(

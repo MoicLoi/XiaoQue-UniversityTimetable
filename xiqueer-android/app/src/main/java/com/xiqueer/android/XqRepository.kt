@@ -1,10 +1,13 @@
-package com.xiqueer.android
+﻿package com.xiqueer.android
 
 import android.content.Context
 import com.xiqueer.android.data.CacheStore
 import com.xiqueer.android.data.OkHttpTransport
 import com.xiqueer.android.data.SessionStore
 import com.xiqueer.android.repository.TimetableCache
+import com.xiqueer.android.repository.looksLikeJson
+import com.xiqueer.android.repository.looksLikeTimetable
+import com.xiqueer.android.repository.serverHintOf
 import com.xiqueer.protocol.GradeRow
 import com.xiqueer.protocol.Timetable
 import com.xiqueer.protocol.XqClient
@@ -115,12 +118,34 @@ class XqRepository(context: Context) {
             if (week != null) put("week", week.toString())
         }
         val text = client.callText("getKb", params)
-        // ⚠️ 顺序很重要:**先解析、后写缓存**。
-        // 原来先写再解析,于是一次失败(或返回错误载荷)的刷新会把那段文本
-        // 当成课表覆盖掉好缓存 —— 之后就变成"离线冷启动也没数据"。
-        // 只有确认能解析成课表,才配写进缓存。
+        // ⚠️ 两道闸,顺序都不能动。**先验响应、再解析、最后才写缓存**。
+        //
+        // 1) 非 JSON(服务端把学校教务的网页原样透传回来):直接判失败。
+        // 2) 能解析但"不像课表"(空 JSON `{}`):同样判失败,**绝不写缓存**。
+        //    这一条是 2026-11 那次事故的直接教训 —— `parseTimetable({})` 不抛异常,
+        //    返回一张空课表,于是被当成"刷新成功",把用户本地那份好课表冲成了空。
+        //    原来那句"只有确认能解析成课表才配写缓存"防的是解析失败,
+        //    防不住"解析成功但内容是空的"。
+        if (!looksLikeJson(text)) {
+            val hint = serverHintOf(text)
+            throw com.xiqueer.protocol.XqApiException(
+                (hint?.let { "学校教务说:$it" } ?: "学校教务返回的是网页而不是数据") +
+                    " —— 这通常是校方/中转那边的问题,不是本机。已保留上次的课表。",
+                "-html",
+                emptyMap(),
+            )
+        }
         val parsed = XqFeatures.parseTimetable(XqJson.parseObject(text), dm)
+        if (!parsed.looksLikeTimetable()) {
+            throw com.xiqueer.protocol.XqApiException(
+                "学校教务返回了空课表(多半是校方会话失效),已保留上次的课表。",
+                "-empty",
+                emptyMap(),
+            )
+        }
         if (week == null) {
+            // 上一份好缓存留个底:万一以后又被坏数据覆盖,还能退回来
+            cache.read(TimetableCache.KEY_CURRENT)?.let { cache.write(TimetableCache.KEY_BACKUP, it) }
             cache.write(cacheKey(dm), text)
             cache.write(TimetableCache.KEY_CURRENT, text)
             // 缓存里只有课表 JSON,没有"这是哪个学期" —— 单独记一份,
@@ -135,7 +160,10 @@ class XqRepository(context: Context) {
     /** 翻页缓存读取:纯本地,来回翻页不重复打接口。 */
     fun cachedWeek(term: String, week: Int): Timetable? {
         val text = cache.read(weekCacheKey(term, week)) ?: return null
-        return runCatching { XqFeatures.parseTimetable(XqJson.parseObject(text), term) }.getOrNull()
+        val t = runCatching { XqFeatures.parseTimetable(XqJson.parseObject(text), term) }.getOrNull()
+            ?: return null
+        // 空壳缓存不算"有缓存" —— 否则翻页会翻出一张假空表
+        return if (t.looksLikeTimetable()) t else null
     }
 
     suspend fun loadGrades(term: String? = null): List<GradeRow> = XqFeatures.grades(client, term)
@@ -150,11 +178,12 @@ class XqRepository(context: Context) {
     /** 学校全量名单(匿名,登录页就要用)。 */
     suspend fun schools(): List<Map<String, Any?>> = XqFeatures.schools(client)
 
-    /** 当前学期课表缓存(与后台闹钟/Worker 读的是同一份)。纯本地。 */
-    fun currentCachedTimetable(): Timetable? {
-        val text = cache.read(TimetableCache.KEY_CURRENT) ?: return null
-        return runCatching { XqFeatures.parseTimetable(XqJson.parseObject(text), "") }.getOrNull()
-    }
+    /**
+     * 当前学期课表缓存(与后台闹钟/Worker 读的是同一份)。纯本地。
+     *
+     * 一律走 [TimetableCache.read]:它会验"像不像课表",主缓存坏了会退到备份那份。
+     */
+    fun currentCachedTimetable(): Timetable? = TimetableCache.read(appContext)
 
     /** 缓存对应的学期代码;没有缓存时为 null。首帧标题栏要用。 */
     fun currentCachedTerm(): String? = cache.read(TimetableCache.KEY_CURRENT_TERM)?.ifBlank { null }

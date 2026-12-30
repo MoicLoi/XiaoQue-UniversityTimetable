@@ -58,10 +58,16 @@ android {
         // 以及「课节改动」面板里的**单节失效**(标灰/移除)与**单节跨日调换**。
         // 失效与换天都落在"这一节"的粒度上,与调休(按天)区分开。
         //
+        // V1.0.5 —— 修两件事:
+        //   ①「考试」页永远空:oriKsap/detail 的轮次参数写成了 lcdm,服务端认的是 kslc
+        //     (传错不报错、只回空数组);同时给服务端重复返回的同一场考试去重。
+        //   ② 服务端抽风回空 `{}` 时会把本地课表缓存冲掉 —— 现在"不像课表"的响应
+        //     一律判失败、不写缓存,并保留上一份好缓存做退路。
+        //
         // ⚠️ 从源码自建时,如果要覆盖安装已发布的包,**版本号必须 >= 它**,
         // 否则 Android 会以 INSTALL_FAILED_VERSION_DOWNGRADE 拒绝。
-        versionCode = 5
-        versionName = "mlOfficial-V1.0.4"
+        versionCode = 6
+        versionName = "mlOfficial-V1.0.5"
     }
 
     signingConfigs {

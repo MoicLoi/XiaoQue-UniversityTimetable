@@ -1,4 +1,4 @@
-package com.xiqueer.android
+﻿package com.xiqueer.android
 
 import android.app.Application
 import android.util.Log
@@ -1269,7 +1269,11 @@ class AppViewModel(
         state = state.copy(
             busy = false,
             error = describe(e),
-            sessionExpired = com.xiqueer.protocol.XqErrors.isSessionExpired(e),
+            // ⚠️ 我们自己合成的 `-html` / `-empty` 不算"本机登录过期"。
+            // 服务端那句「请重新登录」说的是**学校教务**的会话 —— 如果在这里置上
+            // sessionExpired,界面就会催用户重新登录喜鹊儿,而他登一百次也没用。
+            sessionExpired = com.xiqueer.protocol.XqErrors.isSessionExpired(e) &&
+                (e as? com.xiqueer.protocol.XqApiException)?.errcode !in SERVER_SIDE_CODES,
         )
     }
 
@@ -1281,6 +1285,13 @@ class AppViewModel(
     /** 把异常摊开显示 —— 只写"网络异常"会让排查变成猜谜。 */
     private fun describe(e: Throwable): String {
         if (e is kotlinx.coroutines.CancellationException) return "已取消"
+        // 业务错误(服务端给的 / 我们自己合成的人话)直接显示,别套一层类名。
+        // 用户看到「学校教务说:凭证已失效……」比
+        // 「请求失败:XqApiException: getKb 失败…… ← JsonSyntaxException」有用得多。
+        (generateSequence(e) { it.cause }
+            .firstOrNull { it is com.xiqueer.protocol.XqApiException } as? com.xiqueer.protocol.XqApiException)
+            ?.message?.takeIf { it.isNotBlank() }
+            ?.let { return it }
         val chain = generateSequence(e) { it.cause }.take(4)
             .joinToString(" ← ") { it.javaClass.simpleName + (it.message?.let { m -> ": $m" } ?: "") }
         return "请求失败:$chain"
@@ -1288,6 +1299,12 @@ class AppViewModel(
 
     private companion object {
         const val TAG = "XqApp"
+
+        /**
+         * 服务端/中转那边的问题,不是本机登录态。
+         * `XqApiException.code` 为自己合成时用这两个值(见 XqRepository.refreshTimetable)。
+         */
+        val SERVER_SIDE_CODES = setOf("-html", "-empty")
         const val KEY_AUTH = "auth"
         const val KEY_TIMETABLE = "timetable"
         const val KEY_GRADES = "grades"

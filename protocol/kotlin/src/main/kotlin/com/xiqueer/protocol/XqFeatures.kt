@@ -180,11 +180,22 @@ object XqFeatures {
      * `kcmc` 课程、`ksdd` 地点、`kssj` 时间、`kssjqs`/`kssjjs` 起止、
      * `zwh` 座位号、`ksxz` 性质、`lc` 轮次、`xf`/`khfs`。
      *
-     * 2026 级新生当前无排考,`ksap` 是空数组 —— 渲染必须吃下空数据。
+     * ⚠️ **参数名是 `kslc`,不是 `lcdm`。** 列表里轮次叫 `lcdm`,但详情接口
+     * 认的是 `kslc` —— 传错名字服务端**不报错**,只是回一个空的 `ksap: []`。
+     * 于是界面上"考试安排"永远是空的,看起来像"没有排考"。
+     * 依据:反编译的 `KsapActivity.p2()`:
+     * `hashMap.put("step","detail"); hashMap.put("xnxq",str); hashMap.put("kslc",str2);`
+     *
+     * 另外服务端会把同一场考试**重复返回多行**(实测 4 场考试共 8 行:
+     * 无机化学 ×3、英语1 ×2、实验动物解剖学 ×2、实验动物学导论 ×1),
+     * 字段完全一致 —— 这里按课程/时间/地点/座位去重,免得界面上同一场考四遍。
      */
     suspend fun examItems(client: XqClient, xnxq: String, lcdm: String): List<Map<String, Any?>> =
-        client.call("oriKsap", mapOf("step" to "detail", "xnxq" to xnxq, "lcdm" to lcdm))
+        client.call("oriKsap", mapOf("step" to "detail", "xnxq" to xnxq, "kslc" to lcdm))
             .list("ksap").objects()
+            .distinctBy {
+                listOf("kcmc", "kssj", "ksdd", "zwh").joinToString("|") { k -> it[k]?.toString().orEmpty() }
+            }
 
     // ---- 通知 ----
 
